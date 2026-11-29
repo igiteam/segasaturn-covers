@@ -1,15 +1,14 @@
-
 #!/usr/bin/env python3
 """
-PS2 Games Grid Generator
-Creates an Xemu-style grid website from ps2_games_pcsx2.json.
+Sega Saturn Games Grid Generator
+Creates a grid website from saturn_games.json (or sega_saturn_games.json).
 
 Features:
 - Alphabetical game sorting
 - Search results automatically move to the top
-- Original order restored when search is cleared
-- Clickable game cards
-- Automatic fallback titles when covers fail
+- Original order restored when search is cleared or Escape is pressed
+- Clickable game cards with ?url= override or default search link
+- Safe one-shot cover fallback (no image reload loops)
 - Search result counter
 - Keyboard shortcut (/)
 """
@@ -19,36 +18,63 @@ import os
 import html as html_lib
 
 # Configuration
-JSON_FILE = "ps2_games_pcsx2.json"
+JSON_CANDIDATES = [
+    "saturn_games.json",
+    "sega_saturn_games.json",
+    "saturn_games_mednafen.json",
+]
 OUTPUT_HTML = "index.html"
 
 PLACEHOLDER_IMAGE = (
-    "https://raw.githubusercontent.com/igiteam/ps2-covers/"
-    "refs/heads/main/ps2-cover-default.png"
+    "https://raw.githubusercontent.com/igiteam/segasaturn-covers/"
+    "refs/heads/main/sega-saturn-logo.png"
 )
 
 RAW_BASE_URL = (
-    "https://raw.githubusercontent.com/igiteam/ps2-covers/"
+    "https://raw.githubusercontent.com/igiteam/segasaturn-covers/"
     "refs/heads/main/default"
 )
 
 
-def load_games_data():
+def resolve_json_file():
+    """Find the first available Saturn JSON data file."""
+    for candidate in JSON_CANDIDATES:
+        if os.path.exists(candidate):
+            return candidate
+    return JSON_CANDIDATES[0]
+
+
+def load_games_data(json_file):
     """Load games and remove duplicates by title."""
 
-    if not os.path.exists(JSON_FILE):
-        print(f"❌ Error: {JSON_FILE} not found!")
-        print("Please run the cover downloader first.")
+    if not os.path.exists(json_file):
+        print(f"❌ Error: {json_file} not found!")
+        print(
+            "Checked filenames: "
+            + ", ".join(JSON_CANDIDATES)
+        )
         return None
 
-    with open(JSON_FILE, "r", encoding="utf-8") as f:
-        games = json.load(f)
+    with open(json_file, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    if isinstance(data, dict):
+        games = data.get("games", [])
+    elif isinstance(data, list):
+        games = data
+    else:
+        print(f"❌ Error: Unexpected JSON structure in {json_file}")
+        return None
 
     seen_titles = set()
     unique_games = []
 
     for game in games:
-        title = game.get("title", "").strip()
+        if not isinstance(game, dict):
+            continue
+        title = str(game.get("title", "")).strip()
+        if not title:
+            continue
         title_key = title.lower()
 
         if title_key not in seen_titles:
@@ -61,21 +87,14 @@ def load_games_data():
             "duplicates by title"
         )
 
-    print(f"✅ Loaded {len(unique_games)} unique games")
+    print(f"✅ Loaded {len(unique_games)} unique games from {json_file}")
     return unique_games
 
 
 def generate_html(games):
-    """Generate the PS2 games grid website."""
+    """Generate the Sega Saturn games grid website."""
 
-    games.sort(key=lambda x: x.get("title", "").lower())
-
-    total_games = len(games)
-
-    with_2d = sum(
-        1 for g in games
-        if g.get("cover_url") != PLACEHOLDER_IMAGE
-    )
+    games.sort(key=lambda x: str(x.get("title", "")).lower())
 
     html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -84,15 +103,18 @@ def generate_html(games):
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-  <title>PS2 Games Collection</title>
+  <title>Sega Saturn Games Collection</title>
 
-  <link rel="icon" href="https://raw.githubusercontent.com/igiteam/ps2-covers/refs/heads/main/ps2-icon.png" type="image/png">
-  <link rel="apple-touch-icon" href="https://raw.githubusercontent.com/igiteam/ps2-covers/refs/heads/main/ps2-icon.png" sizes="180x180">
+  <link rel="icon" href="https://raw.githubusercontent.com/igiteam/segasaturn-covers/refs/heads/main/sega-saturn-logo.png" type="image/png">
+  <link rel="apple-touch-icon" href="https://raw.githubusercontent.com/igiteam/segasaturn-covers/refs/heads/main/sega-saturn-logo.png" sizes="180x180">
+  <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/igiteam/segasaturn-covers/refs/heads/main/sega-saturn-logo.png" sizes="192x192">
+  <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/igiteam/segasaturn-covers/refs/heads/main/sega-saturn-logo.png" sizes="512x512">
 
-  <meta itemprop="name" content="PS2 Games Collection">
-  <meta property="og:title" content="PS2 Games Collection">
+  <meta itemprop="name" content="Sega Saturn Games Collection">
+  <meta property="og:title" content="Sega Saturn Games Collection">
+  <meta property="og:url" content="">
   <meta property="og:type" content="website">
-  <meta name="twitter:title" content="PS2 Games Collection">
+  <meta name="twitter:title" content="Sega Saturn Games Collection">
   <meta name="twitter:card" content="summary_large_image">
 
   <style>
@@ -140,7 +162,7 @@ def generate_html(games):
 
     .title-card-image-container {{
       width: 100%;
-      aspect-ratio: 3/4;
+      aspect-ratio: 4/3;
       overflow: hidden;
       position: relative;
       background-color: #1a1a1a;
@@ -154,24 +176,21 @@ def generate_html(games):
     }}
 
     .title-card-image-container img.error {{
-      opacity: 0;
+      opacity: 0.35;
     }}
 
     .title-card-image-container .fallback-title {{
       position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
+      inset: 0;
       display: flex;
       align-items: center;
       justify-content: center;
       text-align: center;
       padding: 10px;
       box-sizing: border-box;
-      background: linear-gradient(135deg, #2a2a2a 0%, #1a1a1a 100%);
-      color: #888;
-      font-size: 14px;
+      background: linear-gradient(135deg, rgba(42, 42, 42, 0.88) 0%, rgba(26, 26, 26, 0.94) 100%);
+      color: #eee;
+      font-size: 13px;
       font-weight: 500;
       word-break: break-word;
       border: 1px solid #333;
@@ -267,11 +286,17 @@ def generate_html(games):
   <div id="saved-search-container">
     <div class="search-row">
 
-      <img
-        src="https://raw.githubusercontent.com/igiteam/ps2-covers/refs/heads/main/ps2-icon.png"
-        class="icon"
-        alt="PS2 logo"
+      <a
+        href="https://www.saturn9x.com/"
+        target="_blank"
+        rel="noopener noreferrer"
       >
+        <img
+          src="https://raw.githubusercontent.com/igiteam/segasaturn-covers/refs/heads/main/sega-saturn-logo.png"
+          class="icon"
+          alt="Sega Saturn logo"
+        >
+      </a>
 
       <input
         type="text"
@@ -281,26 +306,26 @@ def generate_html(games):
       >
 
       <a
-        href="https://www.ebay.co.uk/sch/i.html?_nkw=2x+ps2+controller+with+usb+adapter"
+        href="https://segaretro.org/SSF"
         target="_blank"
         rel="noopener noreferrer"
       >
         <img
-          src="https://raw.githubusercontent.com/igiteam/ps2-covers/refs/heads/main/ps2-controller.png"
+          src="https://raw.githubusercontent.com/igiteam/segasaturn-covers/refs/heads/main/sega-saturn-controller.png"
           class="icon"
-          alt="PS2 Controller"
+          alt="Sega Saturn Controller"
         >
       </a>
 
       <a
-        href="https://igiteam.github.io/ps2magazines/"
+        href="https://igiteam.github.io/segasaturnmagazines/"
         target="_blank"
         rel="noopener noreferrer"
       >
         <img
-          src="https://raw.githubusercontent.com/igiteam/ps2-covers/refs/heads/main/ps2-magazine.png"
+          src="https://raw.githubusercontent.com/igiteam/segasaturn-covers/refs/heads/main/sega-saturn-magazine.png"
           class="icon"
-          alt="PS2 Magazine"
+          alt="Sega Saturn Magazine"
         >
       </a>
 
@@ -312,31 +337,28 @@ def generate_html(games):
   <div class="row" id="results">
 """
 
+    safe_placeholder = html_lib.escape(PLACEHOLDER_IMAGE, quote=True)
+
     # Generate game cards
     for game in games:
 
-        title = game.get("title", "").strip()
-
-        # Safely escape HTML characters
+        title = str(game.get("title", "")).strip()
         safe_title = html_lib.escape(title, quote=True)
 
-        cover_url = game.get("cover_url", PLACEHOLDER_IMAGE)
-        cover_3d_url = game.get("cover_3d_url", PLACEHOLDER_IMAGE)
+        raw_cover = str(game.get("cover_url") or "").strip()
+        raw_3d = str(game.get("cover_3d_url") or "").strip()
 
-        if cover_url and cover_url != PLACEHOLDER_IMAGE:
-            selected_cover = cover_url
+        if raw_cover and raw_cover != PLACEHOLDER_IMAGE:
+            selected_cover = raw_cover
             has_real_cover = True
-
-        elif cover_3d_url and cover_3d_url != PLACEHOLDER_IMAGE:
-            selected_cover = cover_3d_url
+        elif raw_3d and raw_3d != PLACEHOLDER_IMAGE:
+            selected_cover = raw_3d
             has_real_cover = True
-
         else:
             selected_cover = PLACEHOLDER_IMAGE
             has_real_cover = False
 
         safe_cover = html_lib.escape(selected_cover, quote=True)
-
         title_display = "flex" if not has_real_cover else "none"
 
         html += f"""
@@ -349,7 +371,7 @@ def generate_html(games):
       <a
         target="_blank"
         rel="noopener noreferrer"
-        href="https://github.com/igiteam/ps2-covers"
+        href="https://github.com/igiteam/segasaturn-covers"
       >
 
         <div class="mx-auto title-card-container">
@@ -364,28 +386,23 @@ def generate_html(games):
               loading="lazy"
               title="{safe_title}"
               alt="{safe_title}"
+              data-fallback-src="{safe_placeholder}"
               onerror="
-                this.classList.add('error');
-                this.src='{PLACEHOLDER_IMAGE}';
-                this.parentNode.querySelector('.fallback-title').style.display='flex';
+                if (!this.dataset.fallbackApplied) {{
+                  this.dataset.fallbackApplied = '1';
+                  this.classList.add('error');
+                  if (this.dataset.fallbackSrc && this.src !== this.dataset.fallbackSrc) {{
+                    this.src = this.dataset.fallbackSrc;
+                  }}
+                  const fb = this.parentNode.querySelector('.fallback-title');
+                  if (fb) fb.style.display = 'flex';
+                }}
               "
             >
 
             <div
               class="fallback-title"
-              style="
-                display: {title_display};
-                position: absolute;
-                bottom: 0;
-                left: 0;
-                right: 0;
-                background: linear-gradient(transparent, rgba(0,0,0,0.9));
-                color: white;
-                padding: 15px 8px 8px 8px;
-                font-size: 12px;
-                text-align: center;
-                font-weight: 500;
-              "
+              style="display: {title_display};"
             >{safe_title}</div>
 
           </div>
@@ -462,11 +479,11 @@ def generate_html(games):
         const link = document.createElement('a');
 
         if (targetUrl) {
-          link.href = targetUrl.replace(/\\/$/, '') + '/PS2/' + urlPath;
+          link.href = targetUrl.replace(/\\/$/, '') + '/Sega Saturn/' + urlPath;
         } else {
           link.href =
             'https://meyt.macosxjs.com/search/' +
-            encodeURIComponent(urlPath + ' PS2');
+            encodeURIComponent(urlPath + ' Sega Saturn');
         }
 
         link.className = 'title-card-link';
@@ -597,10 +614,11 @@ def generate_html(games):
 
 def main():
 
-    print("🎮 PS2 Games Grid Generator (Xemu Style)")
+    print("🎮 Sega Saturn Games Grid Generator")
     print("=" * 50)
 
-    games = load_games_data()
+    json_file = resolve_json_file()
+    games = load_games_data(json_file)
 
     if not games:
         return
@@ -614,9 +632,12 @@ def main():
 
     print(f"✅ Website generated: {OUTPUT_HTML}")
 
-    print("\\n📊 Statistics:")
+    print("\n📊 Statistics:")
     print(f"   - Total games: {len(games)}")
-    print(f"   - With 2D covers: {sum(1 for g in games if g.get('cover_url') != PLACEHOLDER_IMAGE)}")
+    print(
+        "   - With 2D covers: "
+        f"{sum(1 for g in games if g.get('cover_url') and g.get('cover_url') != PLACEHOLDER_IMAGE)}"
+    )
 
 
 if __name__ == "__main__":
