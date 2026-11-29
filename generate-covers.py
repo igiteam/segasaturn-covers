@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """
 Sega Saturn Games Grid Generator
-Creates a grid website from saturn_games.json (or sega_saturn_games.json),
-excluding games listed in missing-covers.txt or marked without covers.
+Creates a grid website from saturn_games.json (or sega_saturn_games.json).
 
 Features:
-- Excludes games whose ID is listed in missing-covers.txt
+- Toggleable missing cover inclusion via INCLUDE_MISSING_COVERS
 - Alphabetical game sorting
 - Search results automatically move to the top
 - Original order restored when search is cleared or Escape is pressed
@@ -21,6 +20,8 @@ import re
 import html as html_lib
 
 # Configuration
+INCLUDE_MISSING_COVERS = False
+
 JSON_CANDIDATES = [
     "saturn_games.json",
     "sega_saturn_games.json",
@@ -91,7 +92,7 @@ def has_real_cover_image(game):
 
 
 def is_missing_cover(game, missing_exact, missing_compact):
-    """Return True if the game should be excluded due to missing-covers.txt or lack of cover."""
+    """Return True if the game is listed in missing-covers.txt or lacks a cover."""
     game_id = str(game.get("id") or game.get("serial") or "").strip()
     if game_id:
         lower_id = game_id.lower()
@@ -102,8 +103,8 @@ def is_missing_cover(game, missing_exact, missing_compact):
     return not has_real_cover_image(game)
 
 
-def load_games_data(json_file, missing_exact, missing_compact):
-    """Load games, filter out missing covers, and remove duplicates by title."""
+def load_games_data(json_file, missing_exact, missing_compact, include_missing=INCLUDE_MISSING_COVERS):
+    """Load games, optionally filter out missing covers, and remove duplicates by title."""
 
     if not os.path.exists(json_file):
         print(f"❌ Error: {json_file} not found!")
@@ -133,7 +134,7 @@ def load_games_data(json_file, missing_exact, missing_compact):
         if not title:
             continue
 
-        if is_missing_cover(game, missing_exact, missing_compact):
+        if not include_missing and is_missing_cover(game, missing_exact, missing_compact):
             excluded_missing += 1
             continue
 
@@ -145,12 +146,12 @@ def load_games_data(json_file, missing_exact, missing_compact):
         seen_titles.add(title_key)
         unique_games.append(game)
 
-    if excluded_missing:
-        print(f"🚫 Excluded {excluded_missing} games without covers")
+    if not include_missing and excluded_missing:
+        print(f"🚫 Excluded {excluded_missing} games without covers (INCLUDE_MISSING_COVERS = False)")
     if duplicate_count:
         print(f"✅ Removed {duplicate_count} duplicates by title")
 
-    print(f"✅ Loaded {len(unique_games)} unique games with covers from {json_file}")
+    print(f"✅ Loaded {len(unique_games)} unique games from {json_file}")
     return unique_games
 
 
@@ -683,10 +684,16 @@ def main():
 
     print("🎮 Sega Saturn Games Grid Generator")
     print("=" * 50)
+    print(f"⚙️  INCLUDE_MISSING_COVERS = {INCLUDE_MISSING_COVERS}")
 
     missing_exact, missing_compact = load_missing_cover_ids(MISSING_COVERS_FILE)
     json_file = resolve_json_file()
-    games = load_games_data(json_file, missing_exact, missing_compact)
+    games = load_games_data(
+        json_file,
+        missing_exact,
+        missing_compact,
+        include_missing=INCLUDE_MISSING_COVERS,
+    )
 
     if not games:
         return
