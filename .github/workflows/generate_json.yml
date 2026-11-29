@@ -1,0 +1,170 @@
+name: Build Sega Saturn Games JSON
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      source_json:
+        description: 'Path or raw URL to Saturn metadata JSON'
+        required: false
+        default: 'saturn_catalog.json'
+
+permissions:
+  contents: write
+
+jobs:
+  build-saturn-json:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build saturn_games.json matched by cover ID
+        env:
+          SOURCE_JSON: ${{ github.event.inputs.source_json || 'saturn_catalog.json' }}
+          COVERS_REPO: 'igiteam/segasaturn-covers'
+          COVERS_BRANCH: 'main'
+          COVERS_DIR: 'covers'
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'EOF'
+          import json
+          import os
+          import re
+          import urllib.request
+          from urllib.parse import quote
+
+          source = os.environ["SOURCE_JSON"]
+          repo = os.environ["COVERS_REPO"]
+          branch = os.environ["COVERS_BRANCH"]
+          covers_dir = os.environ["COVERS_DIR"].strip("/")
+          token = os.environ.get("GITHUB_TOKEN", "")
+
+          # 1. Load source catalog (local file or raw URL)
+          if source.startswith(("http://", "https://")):
+              with urllib.request.urlopen(source, timeout=30) as resp:
+                  catalog = json.loads(resp.read().decode("utf-8"))
+          else:
+              if not os.path.exists(source):
+                  raise FileNotFoundError(
+                      f"Source JSON '{source}' not found in repo. "
+                      "Commit your metadata JSON or pass source_json when running manually."
+                  )
+              with open(source, "r", encoding="utf-8") as f:
+                  catalog = json.load(f)
+
+          # Support both {"ID": {...}} dicts and [{"id": "ID", ...}] lists
+          if isinstance(catalog, dict):
+              entries = list(catalog.items())
+          elif isinstance(catalog, list):
+              entries = [
+                  (str(item.get("id") or item.get("serial") or item.get("code") or ""), item)
+                  for item in catalog
+                  if isinstance(item, dict)
+              ]
+          else:
+              raise ValueError("Unsupported catalog JSON structure")
+
+          # 2. Fetch repository tree once to find all cover files under covers/
+          tree_url = f"https://api.github.com/repos/{repo}/git/trees/{branch}?recursive=1"
+          headers = {"User-Agent": "saturn-json-builder"}
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+
+          req = urllib.request.Request(tree_url, headers=headers)
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              tree_data = json.loads(resp.read().decode("utf-8"))
+
+          prefix = f"{covers_dir}/"
+          # Map normalized ID -> exact filename inside covers/
+          cover_lookup = {}
+          for node in tree_data.get("tree", []):
+              if node.get("type") != "blob":
+                  continue
+              path = node.get("path", "")
+              if not path.startswith(prefix):
+                  continue
+              filename = path[len(prefix):]
+              if "/" in filename:
+                  continue
+              stem, ext = os.path.splitext(filename)
+              if ext.lower() in {".jpg", ".jpeg", ".png", ".webp"}:
+                  cover_lookup[stem.strip().lower()] = filename
+
+          placeholder_url = (
+              f"https://raw.githubusercontent.com/{repo}/refs/heads/{branch}/sega-saturn-logo.png"
+          )
+
+          def normalize_id(raw_id: str) -> str:
+              return re.sub(r"[^a-z0-9]", "", raw_id.lower())
+
+          # Build secondary index ignoring dashes/spaces (e.g., "0081052-50B" -> "008105250b")
+          compact_lookup = {normalize_id(k): v for k, v in cover_lookup.items()}
+
+          output_games = []
+          matched_count = 0
+
+          for game_id, meta in entries:
+              if not isinstance(meta, dict):
+                  continue
+              clean_id = str(game_id).strip()
+              if not clean_id:
+                  continue
+
+              title = (
+                  meta.get("title")
+                  or meta.get("internal_title")
+                  or clean_id
+              )
+              title = str(title).strip()
+
+              exact_key = clean_id.lower()
+              compact_key = normalize_id(clean_id)
+
+              matched_file = cover_lookup.get(exact_key) or compact_lookup.get(compact_key)
+              if matched_file:
+                  cover_url = (
+                      f"https://raw.githubusercontent.com/{repo}/refs/heads/{branch}/"
+                      f"{quote(covers_dir)}/{quote(matched_file)}"
+                  )
+                  matched_count += 1
+              else:
+                  cover_url = placeholder_url
+
+              output_games.append({
+                  "id": clean_id,
+                  "title": title,
+                  "language": meta.get("language", ""),
+                  "region": meta.get("region", ""),
+                  "version": meta.get("version", ""),
+                  "device_info": meta.get("device_info", ""),
+                  "device_support": meta.get("device_support", []),
+                  "cover_url": cover_url,
+                  "cover_3d_url": placeholder_url,
+                  "has_cover": bool(matched_file),
+              })
+
+          with open("saturn_games.json", "w", encoding="utf-8") as f:
+              json.dump(output_games, f, indent=2, ensure_ascii=False)
+
+          print(f"Processed {len(output_games)} games; matched {matched_count} covers in {prefix}")
+          EOF
+
+      - name: Commit updated saturn_games.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add saturn_games.json
+          if git diff --staged --quiet; then
+            echo "No changes to saturn_games.json"
+          else
+            git commit -m "Update saturn_games.json with matched cover IDs"
+            git push
+          fi
