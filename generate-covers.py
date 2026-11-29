@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """
 Sega Saturn Games Grid Generator
-Creates a grid website from saturn_games.json (or sega_saturn_games.json).
+Creates a grid website from saturn_games.json (or sega_saturn_games.json),
+excluding games listed in missing-covers.txt or marked without covers.
 
 Features:
+- Excludes games whose ID is listed in missing-covers.txt
 - Alphabetical game sorting
 - Search results automatically move to the top
 - Original order restored when search is cleared or Escape is pressed
@@ -15,6 +17,7 @@ Features:
 
 import json
 import os
+import re
 import html as html_lib
 
 # Configuration
@@ -23,6 +26,7 @@ JSON_CANDIDATES = [
     "sega_saturn_games.json",
     "saturn_games_mednafen.json",
 ]
+MISSING_COVERS_FILE = "missing-covers.txt"
 OUTPUT_HTML = "index.html"
 
 PLACEHOLDER_IMAGE = (
@@ -36,6 +40,33 @@ RAW_BASE_URL = (
 )
 
 
+def normalize_id(raw_id: str) -> str:
+    """Normalize game IDs for consistent matching (e.g., 0081052-50B -> 008105250b)."""
+    return re.sub(r"[^a-z0-9]", "", raw_id.strip().lower())
+
+
+def load_missing_cover_ids(missing_file=MISSING_COVERS_FILE):
+    """Load game IDs from missing-covers.txt if present."""
+    exact_ids = set()
+    compact_ids = set()
+
+    if not os.path.exists(missing_file):
+        return exact_ids, compact_ids
+
+    with open(missing_file, "r", encoding="utf-8") as f:
+        for line in f:
+            clean_id = line.strip()
+            if not clean_id or clean_id.startswith("#"):
+                continue
+            exact_ids.add(clean_id.lower())
+            compact = normalize_id(clean_id)
+            if compact:
+                compact_ids.add(compact)
+
+    print(f"📋 Loaded {len(exact_ids)} missing cover IDs from {missing_file}")
+    return exact_ids, compact_ids
+
+
 def resolve_json_file():
     """Find the first available Saturn JSON data file."""
     for candidate in JSON_CANDIDATES:
@@ -44,8 +75,35 @@ def resolve_json_file():
     return JSON_CANDIDATES[0]
 
 
-def load_games_data(json_file):
-    """Load games and remove duplicates by title."""
+def has_real_cover_image(game):
+    """Return True if the game has a dedicated cover image rather than the logo placeholder."""
+    if game.get("has_cover") is False:
+        return False
+
+    cover_url = str(game.get("cover_url") or "").strip()
+    cover_3d_url = str(game.get("cover_3d_url") or "").strip()
+
+    if cover_url and cover_url != PLACEHOLDER_IMAGE:
+        return True
+    if cover_3d_url and cover_3d_url != PLACEHOLDER_IMAGE:
+        return True
+    return False
+
+
+def is_missing_cover(game, missing_exact, missing_compact):
+    """Return True if the game should be excluded due to missing-covers.txt or lack of cover."""
+    game_id = str(game.get("id") or game.get("serial") or "").strip()
+    if game_id:
+        lower_id = game_id.lower()
+        compact_id = normalize_id(game_id)
+        if lower_id in missing_exact or (compact_id and compact_id in missing_compact):
+            return True
+
+    return not has_real_cover_image(game)
+
+
+def load_games_data(json_file, missing_exact, missing_compact):
+    """Load games, filter out missing covers, and remove duplicates by title."""
 
     if not os.path.exists(json_file):
         print(f"❌ Error: {json_file} not found!")
@@ -65,6 +123,8 @@ def load_games_data(json_file):
 
     seen_titles = set()
     unique_games = []
+    excluded_missing = 0
+    duplicate_count = 0
 
     for game in games:
         if not isinstance(game, dict):
@@ -72,32 +132,26 @@ def load_games_data(json_file):
         title = str(game.get("title", "")).strip()
         if not title:
             continue
+
+        if is_missing_cover(game, missing_exact, missing_compact):
+            excluded_missing += 1
+            continue
+
         title_key = title.lower()
+        if title_key in seen_titles:
+            duplicate_count += 1
+            continue
 
-        if title_key not in seen_titles:
-            seen_titles.add(title_key)
-            unique_games.append(game)
+        seen_titles.add(title_key)
+        unique_games.append(game)
 
-    if len(unique_games) < len(games):
-        print(f"✅ Removed {len(games) - len(unique_games)} duplicates by title")
+    if excluded_missing:
+        print(f"🚫 Excluded {excluded_missing} games without covers")
+    if duplicate_count:
+        print(f"✅ Removed {duplicate_count} duplicates by title")
 
-    print(f"✅ Loaded {len(unique_games)} unique games from {json_file}")
+    print(f"✅ Loaded {len(unique_games)} unique games with covers from {json_file}")
     return unique_games
-
-
-def has_real_cover_image(game):
-    """Return True if the game has a dedicated cover image rather than the logo placeholder."""
-    if game.get("has_cover") is False:
-        return False
-
-    cover_url = str(game.get("cover_url") or "").strip()
-    cover_3d_url = str(game.get("cover_3d_url") or "").strip()
-
-    if cover_url and cover_url != PLACEHOLDER_IMAGE:
-        return True
-    if cover_3d_url and cover_3d_url != PLACEHOLDER_IMAGE:
-        return True
-    return False
 
 
 def generate_html(games):
@@ -630,8 +684,9 @@ def main():
     print("🎮 Sega Saturn Games Grid Generator")
     print("=" * 50)
 
+    missing_exact, missing_compact = load_missing_cover_ids(MISSING_COVERS_FILE)
     json_file = resolve_json_file()
-    games = load_games_data(json_file)
+    games = load_games_data(json_file, missing_exact, missing_compact)
 
     if not games:
         return
@@ -648,7 +703,7 @@ def main():
     with_covers = sum(1 for g in games if has_real_cover_image(g))
 
     print("\n📊 Statistics:")
-    print(f"   - Total games: {len(games)}")
+    print(f"   - Total displayed games: {len(games)}")
     print(f"   - With covers: {with_covers}")
 
 
