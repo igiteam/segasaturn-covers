@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build saturn_games.json matched by cover ID
+      - name: Build saturn_games.json and missing-covers.txt
         env:
           SOURCE_JSON: ${{ github.event.inputs.source_json || 'saturn_catalog.json' }}
           COVERS_REPO: 'igiteam/segasaturn-covers'
@@ -109,6 +109,8 @@ jobs:
           compact_lookup = {normalize_id(k): v for k, v in cover_lookup.items()}
 
           output_games = []
+          missing_ids = []
+          seen_missing_ids = set()
           matched_count = 0
 
           for game_id, meta in entries:
@@ -137,6 +139,10 @@ jobs:
                   matched_count += 1
               else:
                   cover_url = placeholder_url
+                  missing_key = clean_id.lower()
+                  if missing_key not in seen_missing_ids:
+                      seen_missing_ids.add(missing_key)
+                      missing_ids.append(clean_id)
 
               output_games.append({
                   "id": clean_id,
@@ -154,17 +160,24 @@ jobs:
           with open("saturn_games.json", "w", encoding="utf-8") as f:
               json.dump(output_games, f, indent=2, ensure_ascii=False)
 
-          print(f"Processed {len(output_games)} games; matched {matched_count} covers in {prefix}")
+          with open("missing-covers.txt", "w", encoding="utf-8") as f:
+              if missing_ids:
+                  f.write("\n".join(missing_ids) + "\n")
+
+          print(
+              f"Processed {len(output_games)} games; matched {matched_count} covers, "
+              f"wrote {len(missing_ids)} IDs to missing-covers.txt"
+          )
           EOF
 
-      - name: Commit updated saturn_games.json
+      - name: Commit updated saturn_games.json and missing-covers.txt
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add saturn_games.json
+          git add saturn_games.json missing-covers.txt
           if git diff --staged --quiet; then
-            echo "No changes to saturn_games.json"
+            echo "No changes to commit"
           else
-            git commit -m "Update saturn_games.json with matched cover IDs"
+            git commit -m "Update saturn_games.json and missing-covers.txt"
             git push
           fi
