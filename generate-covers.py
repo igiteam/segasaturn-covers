@@ -10,7 +10,7 @@ Features:
 - Clickable game cards with ?url= override or default search link
 - Safe one-shot cover fallback (no image reload loops)
 - Search result counter
-- Keyboard shortcut (/)
+- Keyboard shortcut (/) and Escape to clear
 """
 
 import json
@@ -32,7 +32,7 @@ PLACEHOLDER_IMAGE = (
 
 RAW_BASE_URL = (
     "https://raw.githubusercontent.com/igiteam/segasaturn-covers/"
-    "refs/heads/main/default"
+    "refs/heads/main/covers"
 )
 
 
@@ -49,10 +49,7 @@ def load_games_data(json_file):
 
     if not os.path.exists(json_file):
         print(f"❌ Error: {json_file} not found!")
-        print(
-            "Checked filenames: "
-            + ", ".join(JSON_CANDIDATES)
-        )
+        print("Checked filenames: " + ", ".join(JSON_CANDIDATES))
         return None
 
     with open(json_file, "r", encoding="utf-8") as f:
@@ -82,13 +79,25 @@ def load_games_data(json_file):
             unique_games.append(game)
 
     if len(unique_games) < len(games):
-        print(
-            f"✅ Removed {len(games) - len(unique_games)} "
-            "duplicates by title"
-        )
+        print(f"✅ Removed {len(games) - len(unique_games)} duplicates by title")
 
     print(f"✅ Loaded {len(unique_games)} unique games from {json_file}")
     return unique_games
+
+
+def has_real_cover_image(game):
+    """Return True if the game has a dedicated cover image rather than the logo placeholder."""
+    if game.get("has_cover") is False:
+        return False
+
+    cover_url = str(game.get("cover_url") or "").strip()
+    cover_3d_url = str(game.get("cover_3d_url") or "").strip()
+
+    if cover_url and cover_url != PLACEHOLDER_IMAGE:
+        return True
+    if cover_3d_url and cover_3d_url != PLACEHOLDER_IMAGE:
+        return True
+    return False
 
 
 def generate_html(games):
@@ -343,28 +352,29 @@ def generate_html(games):
     for game in games:
 
         title = str(game.get("title", "")).strip()
+        game_id = str(game.get("id") or game.get("serial") or "").strip()
         safe_title = html_lib.escape(title, quote=True)
+        safe_id = html_lib.escape(game_id, quote=True)
 
         raw_cover = str(game.get("cover_url") or "").strip()
         raw_3d = str(game.get("cover_3d_url") or "").strip()
 
         if raw_cover and raw_cover != PLACEHOLDER_IMAGE:
             selected_cover = raw_cover
-            has_real_cover = True
         elif raw_3d and raw_3d != PLACEHOLDER_IMAGE:
             selected_cover = raw_3d
-            has_real_cover = True
         else:
             selected_cover = PLACEHOLDER_IMAGE
-            has_real_cover = False
 
+        real_cover = has_real_cover_image(game)
         safe_cover = html_lib.escape(selected_cover, quote=True)
-        title_display = "flex" if not has_real_cover else "none"
+        title_display = "flex" if not real_cover else "none"
 
         html += f"""
     <div
       class="col px-1 mb-4 title-card"
       data-title-name="{safe_title}"
+      data-serial="{safe_id}"
       data-title-status="Play"
     >
 
@@ -468,7 +478,7 @@ def generate_html(games):
             .replace(/^-|-$/g, '');
 
         } else if (serial) {
-          urlPath = serial;
+          urlPath = serial.toLowerCase();
         }
 
         if (!urlPath) return;
@@ -540,8 +550,11 @@ def generate_html(games):
         const title = (
           link.getAttribute('data-title-name') || ''
         ).toLowerCase();
+        const serial = (
+          link.getAttribute('data-serial') || ''
+        ).toLowerCase();
 
-        if (searchTerm && title.includes(searchTerm)) {
+        if (searchTerm && (title.includes(searchTerm) || serial.includes(searchTerm))) {
           matchingLinks.push(link);
         } else {
           remainingLinks.push(link);
@@ -632,12 +645,11 @@ def main():
 
     print(f"✅ Website generated: {OUTPUT_HTML}")
 
+    with_covers = sum(1 for g in games if has_real_cover_image(g))
+
     print("\n📊 Statistics:")
     print(f"   - Total games: {len(games)}")
-    print(
-        "   - With 2D covers: "
-        f"{sum(1 for g in games if g.get('cover_url') and g.get('cover_url') != PLACEHOLDER_IMAGE)}"
-    )
+    print(f"   - With covers: {with_covers}")
 
 
 if __name__ == "__main__":
