@@ -9,6 +9,7 @@ Features:
 - Search results automatically move to the top
 - Original order restored when search is cleared or Escape is pressed
 - Clickable game cards with ?url= override or default search link
+- Real-time ?search= URL parameter sync and initial query auto-fill
 - Safe one-shot cover fallback (no image reload loops)
 - Search result counter
 - Keyboard shortcut (/) and Escape to clear
@@ -590,12 +591,31 @@ def generate_html(games):
     );
 
     // ==========================================
-    // SEARCH AND REORDER
+    // URL ?search= SYNC & SEARCH REORDER
     // ==========================================
 
-    searchInput.addEventListener('input', function (e) {
+    function syncSearchParamToUrl(rawValue) {
+      try {
+        const url = new URL(window.location.href);
+        const trimmed = rawValue.trim();
+        if (trimmed) {
+          url.searchParams.set('search', trimmed);
+        } else {
+          url.searchParams.delete('search');
+        }
+        window.history.replaceState(null, '', url.toString());
+      } catch (err) {
+        // Ignore history restrictions if opened in restricted context
+      }
+    }
 
-      const searchTerm = e.target.value.toLowerCase().trim();
+    function applySearchFilter(rawValue, updateUrl = true) {
+
+      const searchTerm = rawValue.toLowerCase().trim();
+
+      if (updateUrl) {
+        syncSearchParamToUrl(rawValue);
+      }
 
       const matchingLinks = [];
       const remainingLinks = [];
@@ -642,7 +662,22 @@ def generate_html(games):
         ? `Found ${matchingLinks.length} game${matchingLinks.length !== 1 ? 's' : ''}`
         : '';
 
+    }
+
+    function applySearchFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      const initialSearch = params.get('search');
+      if (initialSearch && initialSearch.trim() !== '') {
+        searchInput.value = initialSearch;
+        applySearchFilter(initialSearch, false);
+      }
+    }
+
+    searchInput.addEventListener('input', function (e) {
+      applySearchFilter(e.target.value, true);
     });
+
+    applySearchFromUrl();
 
     // ==========================================
     // KEYBOARD SHORTCUT
@@ -661,10 +696,10 @@ def generate_html(games):
         searchInput.focus();
       }
 
-      // Escape clears search
+      // Escape clears search and ?search= URL param
       if (e.key === 'Escape' && document.activeElement === searchInput) {
         searchInput.value = '';
-        searchInput.dispatchEvent(new Event('input'));
+        applySearchFilter('', true);
         searchInput.blur();
       }
 
