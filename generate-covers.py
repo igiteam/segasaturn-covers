@@ -227,7 +227,7 @@ def generate_html(games):
 
     .title-card-image-container {{
       width: 100%;
-      aspect-ratio: 3/4;
+      aspect-ratio: 18/25;
       overflow: hidden;
       position: relative;
       background-color: #1a1a1a;
