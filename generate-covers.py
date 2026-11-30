@@ -33,7 +33,7 @@ OUTPUT_HTML = "index.html"
 
 PLACEHOLDER_IMAGE = (
     "https://raw.githubusercontent.com/igiteam/segasaturn-covers/"
-    "refs/heads/main/sega-saturn-logo.png"
+    "refs/heads/main/sega-saturn-cover-default.png"
 )
 
 RAW_BASE_URL = (
